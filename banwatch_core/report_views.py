@@ -48,17 +48,6 @@ def reason_summary(reason):
     return reason
 
 
-def delta(value, previous, positive_good=False, neutral=False):
-    if value is None or previous is None:
-        return '<span style="color:#6b7280">No baseline</span>'
-    change = value - previous
-    color = '#6b7280'
-    if change and not neutral:
-        color = '#15803d' if (change > 0) == positive_good else '#b91c1c'
-    return '<span style="color:%s">%s</span>' % (color, format(change, '+,d') if change else '0')
-
-
-
 def report_warnings(data):
     health, fw = data['health'], data['firewall']
     warnings = []

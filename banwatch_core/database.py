@@ -41,14 +41,6 @@ class BanwatchDB:
                 );
                 CREATE INDEX IF NOT EXISTS idx_attacks_ip ON attacks(ip);
                 CREATE INDEX IF NOT EXISTS idx_attacks_time ON attacks(timestamp);
-                CREATE TABLE IF NOT EXISTS report_snapshots (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    generated_at TEXT,
-                    total_entries INTEGER,
-                    active_quarantined INTEGER,
-                    attacks_24h INTEGER,
-                    services_protected INTEGER
-                );
             """
             )
             self.conn.commit()
@@ -77,6 +69,19 @@ class BanwatchDB:
             except (ValueError, TypeError, OverflowError, OSError):
                 logging.warning('Invalid historical attack timestamp at row %s', row_id)
         self.conn.executemany('UPDATE attacks SET occurred_at=? WHERE id=?', converted)
+        ban_columns = {row[1] for row in self.conn.execute('PRAGMA table_info(bans)')}
+        if 'banned_until_at' not in ban_columns:
+            self.conn.execute('ALTER TABLE bans ADD COLUMN banned_until_at REAL')
+        ban_rows = self.conn.execute(
+            'SELECT ip, banned_until FROM bans WHERE banned_until IS NOT NULL AND banned_until_at IS NULL'
+        ).fetchall()
+        converted_bans = []
+        for ban_ip, banned_until in ban_rows:
+            try:
+                converted_bans.append((datetime.fromisoformat(banned_until).timestamp(), ban_ip))
+            except (ValueError, TypeError, OverflowError, OSError):
+                logging.warning('Invalid historical banned_until timestamp for %s', ban_ip)
+        self.conn.executemany('UPDATE bans SET banned_until_at=? WHERE ip=?', converted_bans)
         self.conn.commit()
         self.conn.executescript('''
             CREATE INDEX IF NOT EXISTS idx_attacks_occurred ON attacks(occurred_at);
@@ -98,28 +103,31 @@ class BanwatchDB:
 
     def quarantine(self, ip: str, service: str, reason: str, ban_duration: int = 0, ban_escalation: float = 2):
         ip = validate_ip(ip)
-        now = datetime.now()
+        now_ts = time.time()
+        now = datetime.fromtimestamp(now_ts)
         with self.lock:
             cur = self.conn.execute("SELECT attempts FROM bans WHERE ip=?", (ip,))
             row = cur.fetchone()
             attempts = (row[0] + 1) if row else 1
             banned_until = None
+            banned_until_at = None
             if ban_duration and ban_duration > 0:
                 seconds = int(ban_duration * (ban_escalation ** (attempts - 1)))
+                banned_until_at = now_ts + seconds
                 banned_until = (now + timedelta(seconds=seconds)).isoformat()
             if row:
                 self.conn.execute(
-                    "UPDATE bans SET attempts=?, last_seen=?, status='quarantined', banned_until=?, service=?, reason=? WHERE ip=?",
-                    (attempts, now.isoformat(), banned_until, service, reason, ip),
+                    "UPDATE bans SET attempts=?, last_seen=?, status='quarantined', banned_until=?, banned_until_at=?, service=?, reason=? WHERE ip=?",
+                    (attempts, now.isoformat(), banned_until, banned_until_at, service, reason, ip),
                 )
             else:
                 self.conn.execute(
-                    "INSERT INTO bans (ip, service, reason, first_seen, last_seen, attempts, status, banned_until) VALUES (?,?,?,?,?,?,'quarantined',?)",
-                    (ip, service, reason, now.isoformat(), now.isoformat(), attempts, banned_until),
+                    "INSERT INTO bans (ip, service, reason, first_seen, last_seen, attempts, status, banned_until, banned_until_at) VALUES (?,?,?,?,?,?,'quarantined',?,?)",
+                    (ip, service, reason, now.isoformat(), now.isoformat(), attempts, banned_until, banned_until_at),
                 )
             self.conn.execute(
                 'INSERT INTO ban_events (ip, service, action, occurred_at) VALUES (?,?,?,?)',
-                (ip, service, 'reban' if row else 'ban', time.time()),
+                (ip, service, 'reban' if row else 'ban', now_ts),
             )
             self.conn.commit()
             return row is None
@@ -147,11 +155,18 @@ class BanwatchDB:
 
     def get_expired(self, now_iso: str = None) -> List[str]:
         """IPs whose quarantine has expired and are still marked quarantined."""
-        now_iso = now_iso or datetime.now().isoformat()
+        if now_iso:
+            now_ts = datetime.fromisoformat(now_iso).timestamp()
+        else:
+            now_ts = time.time()
+            now_iso = datetime.fromtimestamp(now_ts).isoformat()
         with self.lock:
             cur = self.conn.execute(
-                "SELECT ip FROM bans WHERE status='quarantined' AND banned_until IS NOT NULL AND banned_until <= ?",
-                (now_iso,),
+                "SELECT ip FROM bans WHERE status='quarantined' AND ("
+                "(banned_until_at IS NOT NULL AND banned_until_at <= ?) OR "
+                "(banned_until_at IS NULL AND banned_until IS NOT NULL AND banned_until <= ?)"
+                ")",
+                (now_ts, now_iso),
             )
             return [r[0] for r in cur.fetchall()]
 
@@ -199,54 +214,26 @@ class BanwatchDB:
             "attacks_24h": recent,
         }
 
-    def get_latest_report_snapshot(self) -> dict:
+    def prune_old_attacks(self, retention_days: int, now: float = None) -> int:
+        """Delete attack rows older than retention_days and checkpoint the WAL."""
+        if retention_days <= 0:
+            return 0
+        cutoff = (time.time() if now is None else now) - (retention_days * 86400)
         with self.lock:
             cur = self.conn.execute(
-                """
-                SELECT generated_at, total_entries, active_quarantined, attacks_24h, services_protected
-                FROM report_snapshots ORDER BY id DESC LIMIT 1
-                """
+                "DELETE FROM attacks WHERE occurred_at IS NOT NULL AND occurred_at < ?",
+                (cutoff,),
             )
-            row = cur.fetchone()
-            if not row:
-                return {}
-            cols = [c[0] for c in cur.description]
-            return dict(zip(cols, row))
-
-    def save_report_snapshot(self, stats: dict, services_protected: int):
-        with self.lock:
-            self.conn.execute(
-                """
-                INSERT INTO report_snapshots (
-                    generated_at, total_entries, active_quarantined, attacks_24h, services_protected
-                ) VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    datetime.now().isoformat(),
-                    int(stats["total_entries"]),
-                    int(stats["active_quarantined"]),
-                    int(stats["attacks_24h"]),
-                    int(services_protected),
-                ),
-            )
+            deleted = cur.rowcount or 0
             self.conn.commit()
+            if deleted > 0:
+                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            return deleted
 
     def get_ban_list(self, limit: int = 50) -> List[dict]:
         with self.lock:
             cur = self.conn.execute(
                 "SELECT ip, service, reason, attempts, first_seen, last_seen, status, banned_until FROM bans ORDER BY last_seen DESC LIMIT ?",
-                (limit,),
-            )
-            cols = [c[0] for c in cur.description]
-            return [dict(zip(cols, row)) for row in cur.fetchall()]
-
-    def get_top_offenders(self, limit: int = 10) -> List[dict]:
-        with self.lock:
-            cur = self.conn.execute(
-                """
-                SELECT ip, service, COUNT(*) as events, MAX(timestamp) as last_seen
-                FROM attacks GROUP BY ip, service ORDER BY events DESC LIMIT ?
-                """,
                 (limit,),
             )
             cols = [c[0] for c in cur.description]

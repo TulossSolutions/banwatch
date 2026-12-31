@@ -63,8 +63,15 @@ class Daemon:
         self.detector.start()
 
         self.db.next_report_due(self.reporter.scope, self.reporter.interval, time.time())
+        try:
+            pruned = self.db.prune_old_attacks(self.cfg.get("attack_retention_days", 90))
+            if pruned:
+                logging.info("Pruned %s old attack event(s)", pruned)
+        except Exception:
+            logging.exception("Could not prune old attack events")
         next_health_check = 0
         next_expiry_check = time.time() + 30
+        next_prune_check = time.time() + 86400
 
         try:
             while not self._shutdown.is_set():
@@ -72,6 +79,14 @@ class Daemon:
                 if time.time() >= next_expiry_check:
                     self._expire_due_bans()
                     next_expiry_check = time.time() + 30
+                if time.time() >= next_prune_check:
+                    try:
+                        pruned = self.db.prune_old_attacks(self.cfg.get("attack_retention_days", 90))
+                        if pruned:
+                            logging.info("Pruned %s old attack event(s)", pruned)
+                    except Exception:
+                        logging.exception("Could not prune old attack events")
+                    next_prune_check = time.time() + 86400
                 if time.time() >= next_health_check:
                     try:
                         write_health(self.detector)
@@ -120,9 +135,9 @@ class Daemon:
 
 
 def _acquire_lock():
-    """Atomically claim the daemon via flock on the PID file."""
+    """Atomically claim the daemon via flock on the PID file without truncating it."""
     try:
-        fd = open(PID_FILE, "w")
+        fd = os.fdopen(os.open(PID_FILE, os.O_CREAT | os.O_RDWR, 0o644), "r+")
     except OSError:
         print("Could not open PID file.")
         return None

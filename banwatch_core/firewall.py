@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -24,7 +25,7 @@ class Firewall:
         if self.backend == "iptables":
             return self._iptables_block(ip)
         if self.backend == "ufw":
-            return self._ufw(["deny", "from", ip])
+            return self._ufw(["insert", "1", "deny", "from", ip])
         if self.backend == "nftables":
             return self._nft_block(ip)
         return False
@@ -69,7 +70,7 @@ class Firewall:
     def _iptables_block(self, ip: str) -> bool:
         if self._run(["iptables", "-C", *self._iptables_rule(ip)]) == 0:
             return True
-        return self._run(["iptables", "-A", *self._iptables_rule(ip)]) == 0
+        return self._run(["iptables", "-I", "INPUT", "1", "-s", ip, "-j", "DROP"]) == 0
 
     def _iptables_unblock(self, ip: str) -> bool:
         if self._run(["iptables", "-C", *self._iptables_rule(ip)]) != 0:
@@ -78,6 +79,27 @@ class Firewall:
 
     def _ufw(self, args: List[str]) -> bool:
         return self._run(["ufw", *args]) == 0
+
+    def _nft_rule_exists(self) -> bool:
+        try:
+            proc = subprocess.run(
+                ["nft", "-j", "list", "table", "inet", "banwatch"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode != 0:
+                return False
+            objects = json.loads(proc.stdout)["nftables"]
+            return any(
+                o.get("rule", {}).get("chain") == "drop"
+                and {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@banned"}} in o["rule"].get("expr", [])
+                and {"drop": None} in o["rule"].get("expr", [])
+                for o in objects
+                if "rule" in o
+            )
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return False
 
     def _nft_base(self):
         if self._nft_base_ready:
@@ -91,10 +113,11 @@ class Firewall:
             ["nft", "add", "set", "inet", "banwatch", "banned", "{ type ipv4_addr ; }"],
             quiet=True,
         )
-        self._run(
-            ["nft", "add", "rule", "inet", "banwatch", "drop", "ip saddr @banned counter drop"],
-            quiet=True,
-        )
+        if not self._nft_rule_exists():
+            self._run(
+                ["nft", "add", "rule", "inet", "banwatch", "drop", "ip saddr @banned counter drop"],
+                quiet=True,
+            )
         self._nft_base_ready = True
 
     def _nft_block(self, ip: str) -> bool:
@@ -115,7 +138,7 @@ class Firewall:
             text=True,
             timeout=10,
         )
-        return any(ip in line for line in proc.stdout.splitlines())
+        return bool(re.search(r'(?<![\d.])' + re.escape(ip) + r'(?![\d.])', proc.stdout))
 
     def _listed_rule_ips(self, prepare: bool = False):
         if self.backend in ('iptables', 'ufw'):
@@ -168,7 +191,7 @@ class Firewall:
 
     def _restore_iptables(self, ips) -> bool:
         payload = '*filter\n' + ''.join(
-            '-A INPUT -s %s/32 -j DROP\n' % ip for ip in ips
+            '-I INPUT 1 -s %s/32 -j DROP\n' % ip for ip in ips
         ) + 'COMMIT\n'
         for args in (
             ['iptables-restore', '--test', '--noflush'],

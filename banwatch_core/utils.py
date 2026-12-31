@@ -51,9 +51,12 @@ def is_allowed_ip(ip: str, cfg: dict) -> bool:
     return False
 
 
+CGNAT_NETWORK = ipaddress.IPv4Network("100.64.0.0/10")
+
+
 def is_private_ip(ip: str) -> bool:
     addr = ipaddress.IPv4Address(validate_ip(ip))
-    return addr.is_private or addr.is_loopback or addr.is_link_local
+    return addr.is_private or addr.is_loopback or addr.is_link_local or addr in CGNAT_NETWORK
 
 
 KNOWN_BOTS = {

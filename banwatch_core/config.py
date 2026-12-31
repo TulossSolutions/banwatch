@@ -18,15 +18,16 @@ DEFAULT_CONFIG = {
     "log_paths": {},
     "allowlist": ["127.0.0.1"],
     "email": None,
-    "email_from": "BanWatch <hello@tuloss.com>",
+    "email_from": "BanWatch <banwatch@localhost>",
     "report_hostname": None,
     "report_frequency": "weekly",
     "daemon": False,
     "dry_run": False,
     "block_private": False,
     "allow_known_bots": True,
-    "ban_duration": 0,
+    "ban_duration": 86400,
     "ban_escalation": 2,
+    "attack_retention_days": 90,
     "rules_file": str(RULES_FILE),
     "webhooks": [],
 }
@@ -84,6 +85,13 @@ def validate_config(cfg: dict) -> dict:
         raise ValueError("ban_escalation must be a number") from e
     if cfg["ban_escalation"] < 1:
         raise ValueError("ban_escalation must be at least 1 (1 = no escalation)")
+
+    try:
+        cfg["attack_retention_days"] = int(cfg["attack_retention_days"])
+    except (TypeError, ValueError) as e:
+        raise ValueError("attack_retention_days must be an integer (days)") from e
+    if cfg["attack_retention_days"] < 0:
+        raise ValueError("attack_retention_days must be 0 (keep forever) or a positive number of days")
 
     services = cfg.get("services", [])
     if not isinstance(services, list):
@@ -152,8 +160,9 @@ def save_config(cfg: dict):
             "dry_run": "Detect and report only; never modify the firewall (true/false)",
             "block_private": "Allow quarantining private/loopback IPs (true/false, default false)",
             "allow_known_bots": "Never quarantine known legitimate bots like Google, Bing, LLM crawlers (true/false, default true)",
-            "ban_duration": "Seconds a quarantine lasts before auto-release; 0 = permanent (default 0)",
-            "ban_escalation": "Multiplier applied to each repeat offense, e.g. 2 = 1h, 2h, 4h... (default 2)",
+            "ban_duration": "Seconds a quarantine lasts before auto-release; 0 = permanent (default 86400)",
+            "ban_escalation": "Multiplier applied to each repeat offense, e.g. 2 = 1d, 2d, 4d... (default 2)",
+            "attack_retention_days": "Days to retain rows in the attacks table; 0 = keep forever (default 90)",
             "rules_file": "Path to custom rules JSON merged over built-in signatures",
             "webhooks": "List of {'type': 'slack'|'discord'|'generic', 'url': ...} for report digests",
         },
@@ -165,6 +174,23 @@ def save_config(cfg: dict):
         CONFIG_FILE.chmod(0o600)
     except OSError:
         pass
+
+
+def expand_log_paths(paths: List[str]) -> List[str]:
+    """Expand glob patterns in configured log paths while keeping unmatched patterns visible."""
+    expanded = []
+    for raw in paths:
+        if not raw:
+            continue
+        if glob.has_magic(raw):
+            matches = sorted(glob.glob(raw))
+            if matches:
+                expanded.extend(matches)
+            else:
+                expanded.append(raw)
+        else:
+            expanded.append(raw)
+    return list(dict.fromkeys(expanded))
 
 
 def detect_log_files(guesses: List[str]) -> List[str]:

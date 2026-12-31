@@ -7,6 +7,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from .config import expand_log_paths
 from .signatures import SEVERITY_WEIGHTS, get_service_signatures
 from .utils import is_allowed_ip, is_known_bot, is_private_ip, validate_ip
 
@@ -19,6 +20,8 @@ class DetectorEngine:
         self.db = db
         self.fw = fw
         self.tracker: Dict[str, List[Tuple[float, int]]] = defaultdict(list)
+        self._tracker_lock = threading.Lock()
+        self._last_tracker_prune = time.time()
         self.patterns = self._compile_patterns()
         self.running = False
         self.threads: List[threading.Thread] = []
@@ -47,7 +50,7 @@ class DetectorEngine:
         self.running = True
         for svc in self.cfg["services"]:
             paths = self.cfg["log_paths"].get(svc, [])
-            watched = list(dict.fromkeys(p for p in paths if p))
+            watched = expand_log_paths(paths)
             if watched:
                 for log_path in watched:
                     t = threading.Thread(target=self._tail, args=(svc, log_path), daemon=True)
@@ -118,7 +121,7 @@ class DetectorEngine:
         total_lines = 0
         self.new_bans = 0
         for svc in self.cfg["services"]:
-            paths = self.cfg["log_paths"].get(svc, [])
+            paths = expand_log_paths(self.cfg["log_paths"].get(svc, []))
             for log_path in paths:
                 if not log_path or not Path(log_path).exists():
                     continue
@@ -139,7 +142,7 @@ class DetectorEngine:
         if not rules:
             return
 
-        if self.cfg.get("allow_known_bots") and is_known_bot(line):
+        if service == "web" and self.cfg.get("allow_known_bots") and is_known_bot(line):
             return
 
         for rule in rules:
@@ -171,27 +174,39 @@ class DetectorEngine:
         window = self.cfg["window"]
         threshold = self.cfg["threshold"]
 
-        self.tracker[ip] = [(t, w) for (t, w) in self.tracker[ip] if now - t < window]
-        self.tracker[ip].append((now, weight))
+        with self._tracker_lock:
+            if now - self._last_tracker_prune >= max(window, 60):
+                cutoff = now - window
+                stale = [k for k, events in self.tracker.items() if not any(t > cutoff for t, _ in events)]
+                for k in stale:
+                    del self.tracker[k]
+                self._last_tracker_prune = now
 
-        score = sum(w for _, w in self.tracker[ip])
-        count = len(self.tracker[ip])
-        logging.debug(f"{ip} score {score} ({count} events) on {service}")
+            self.tracker[ip] = [(t, w) for (t, w) in self.tracker[ip] if now - t < window]
+            self.tracker[ip].append((now, weight))
 
-        if score >= threshold:
-            if self.cfg.get('dry_run') or self.cfg.get('firewall') == 'none':
-                logging.info('Detection only: threshold reached for %s on %s', ip, service)
-                return
-            if not self.fw.block(ip):
-                logging.error('Block failed for %s; quarantine not recorded', ip)
-                return
-            is_new = self.db.quarantine(
-                ip,
-                service,
-                f"{score} score ({count} events) on {service}" + (f"; rule: {pattern[:240]}" if pattern else ''),
-                ban_duration=self.cfg.get("ban_duration", 0),
-                ban_escalation=self.cfg.get("ban_escalation", 2),
-            )
-            if is_new:
-                self.new_bans += 1
-            logging.warning(f"QUARANTINED: {ip} ({service}) - score {score}/{threshold}")
+            score = sum(w for _, w in self.tracker[ip])
+            count = len(self.tracker[ip])
+            logging.debug(f"{ip} score {score} ({count} events) on {service}")
+
+            if score >= threshold:
+                if self.cfg.get('dry_run') or self.cfg.get('firewall') == 'none':
+                    logging.info('Detection only: threshold reached for %s on %s', ip, service)
+                    return
+                if self.db.is_quarantined(ip):
+                    self.tracker.pop(ip, None)
+                    return
+                if not self.fw.block(ip):
+                    logging.error('Block failed for %s; quarantine not recorded', ip)
+                    return
+                is_new = self.db.quarantine(
+                    ip,
+                    service,
+                    f"{score} score ({count} events) on {service}" + (f"; rule: {pattern[:240]}" if pattern else ''),
+                    ban_duration=self.cfg.get("ban_duration", 0),
+                    ban_escalation=self.cfg.get("ban_escalation", 2),
+                )
+                self.tracker.pop(ip, None)
+                if is_new:
+                    self.new_bans += 1
+                logging.warning(f"QUARANTINED: {ip} ({service}) - score {score}/{threshold}")

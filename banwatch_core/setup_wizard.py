@@ -9,6 +9,35 @@ SEP = "=" * 60
 TOTAL = 11
 
 
+def _ask_int(prompt: str, default: int, minimum: int = 0) -> int:
+    while True:
+        raw = ask(prompt, [], str(default))
+        try:
+            value = int(raw)
+        except ValueError:
+            print("  Please enter a valid integer.")
+            continue
+        if value < minimum:
+            print(f"  Please enter an integer >= {minimum}.")
+            continue
+        return value
+
+
+def _parse_services(raw: str, available: list) -> list:
+    tokens = [t.strip().lower() for t in raw.split(",") if t.strip()]
+    if not tokens or "all" in tokens:
+        return list(available)
+    selected = []
+    for token in tokens:
+        if token.isdigit():
+            idx = int(token) - 1
+            if 0 <= idx < len(available):
+                selected.append(available[idx])
+        elif token in available:
+            selected.append(token)
+    return list(dict.fromkeys(selected))
+
+
 def q_header(n: int, title: str):
     print(f"\n{SEP}")
     print(f"  Q{n}/{TOTAL}  {title}")
@@ -35,12 +64,14 @@ def run_setup():
     print("   6.  vpn      - VPN intrusion attempts (OpenVPN, WireGuard)")
     print("   7.  all      - Everything above")
 
-    choice = ask("Services to watch", ["ssh", "web", "database", "ftp", "mail", "vpn", "all"], "all")
-
-    if choice.lower() == "all":
-        cfg["services"] = ["ssh", "web", "database", "ftp", "mail", "vpn"]
-    else:
-        cfg["services"] = [choice.lower()]
+    available_services = ["ssh", "web", "database", "ftp", "mail", "vpn"]
+    while True:
+        raw_services = ask("Services to watch (comma-separated, numbers, or 'all')", [], "all")
+        chosen = _parse_services(raw_services, available_services)
+        if chosen:
+            cfg["services"] = chosen
+            break
+        print(f"  Please enter 'all' or one or more of: {', '.join(available_services)}")
 
     print("\nAuto-detecting log files...")
     cfg["log_paths"] = {}
@@ -52,37 +83,40 @@ def run_setup():
             for path in log_paths:
                 print(f"   {svc:<10} -> {path}")
         else:
-            print(f"   {svc:<10} -> log not found, will use port-based detection")
+            print(f"   {svc:<10} -> log not found (set log_paths in /etc/banwatch/config.json)")
 
     q_header(2, "Which firewall should BanWatch use to quarantine attackers?")
+    has_nft = subprocess.run(["which", "nft"], capture_output=True).returncode == 0
     has_iptables = subprocess.run(["which", "iptables"], capture_output=True).returncode == 0
     has_ufw = subprocess.run(["which", "ufw"], capture_output=True).returncode == 0
 
     fw_options = []
+    if has_nft:
+        fw_options.append("nftables")
     if has_iptables:
         fw_options.append("iptables")
     if has_ufw:
         fw_options.append("ufw")
 
     if not fw_options:
-        print("   No iptables or ufw found. Quarantine will be logged-only.")
+        print("   No nftables, iptables, or ufw found. Quarantine will be logged-only.")
         cfg["firewall"] = "none"
     else:
-        default_fw = "ufw" if has_ufw else "iptables"
+        default_fw = "nftables" if has_nft else ("ufw" if has_ufw else "iptables")
         cfg["firewall"] = ask("Firewall backend", fw_options, default_fw)
 
     q_header(3, "Attack threshold")
     print("   Rule weights: low=1, medium=2, high=3, critical=4.")
     print("   The sum of rule weights within the window is compared to the threshold.")
-    cfg["threshold"] = int(ask("Threshold (score)", [], "5"))
+    cfg["threshold"] = _ask_int("Threshold (score)", 5, minimum=1)
 
     q_header(4, "Time window for counting attempts")
-    cfg["window"] = int(ask("Window (seconds)", [], "300"))
+    cfg["window"] = _ask_int("Window (seconds)", 300, minimum=1)
 
     q_header(5, "Quarantine duration")
     print("   0 = permanent (never auto-released)")
     print("   Repeat offenders get the duration multiplied by 2x each time they come back.")
-    cfg["ban_duration"] = int(ask("Ban duration (seconds, 0 = permanent)", [], "0"))
+    cfg["ban_duration"] = _ask_int("Ban duration (seconds, 0 = permanent)", 86400, minimum=0)
     cfg["ban_escalation"] = 2
 
     q_header(6, "Private IPs")

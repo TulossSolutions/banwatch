@@ -424,7 +424,7 @@ class TransportAndHealthTests(unittest.TestCase):
         fw=Firewall('iptables')
         with patch.object(fw,'_run',side_effect=[1,0]) as run:
             self.assertTrue(fw.block('203.0.113.1'))
-        self.assertEqual(run.call_args.args[0],['iptables','-A','INPUT','-s','203.0.113.1','-j','DROP'])
+        self.assertEqual(run.call_args.args[0],['iptables','-I','INPUT','1','-s','203.0.113.1','-j','DROP'])
 
     def test_audit_is_read_only_and_does_not_count_partial_rules(self):
         output='-A INPUT -s 203.0.113.1/32 -j DROP\n-A INPUT -s 203.0.113.2/32 -p tcp -j DROP\n'
@@ -459,7 +459,7 @@ class TransportAndHealthTests(unittest.TestCase):
             ['iptables-restore','--noflush'],
         ])
         self.assertNotIn('203.0.113.1',restores[0][1])
-        self.assertIn('-A INPUT -s 203.0.113.2/32 -j DROP',restores[0][1])
+        self.assertIn('-I INPUT 1 -s 203.0.113.2/32 -j DROP',restores[0][1])
 
     def test_ufw_reconciliation_restores_only_missing_rules(self):
         snapshots=iter([
@@ -474,7 +474,7 @@ class TransportAndHealthTests(unittest.TestCase):
                 return Mock(returncode=0,stdout='Status: active\n',stderr='')
             if args[0]=='iptables-save':
                 return Mock(returncode=0,stdout=next(snapshots),stderr='')
-            if args[:3]==['ufw','deny','from']:
+            if args[:4]==['ufw','insert','1','deny']:
                 return Mock(returncode=0,stdout='',stderr='')
             raise AssertionError(args)
 
@@ -482,7 +482,7 @@ class TransportAndHealthTests(unittest.TestCase):
             result=Firewall('ufw').reconcile(['203.0.113.1','203.0.113.2'])
         self.assertEqual(result['restored'],1)
         self.assertEqual(result['missing'],0)
-        self.assertIn(['ufw','deny','from','203.0.113.2'],calls)
+        self.assertIn(['ufw','insert','1','deny','from','203.0.113.2'],calls)
 
     def test_nftables_reconciliation_restores_only_missing_elements(self):
         match={'match':{'op':'==','left':{'payload':{'protocol':'ip','field':'saddr'}},'right':'@banned'}}

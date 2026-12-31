@@ -2,6 +2,7 @@ import json
 import os
 import time
 
+from .config import expand_log_paths
 from .paths import HEALTH_FILE, PID_FILE
 
 
@@ -26,7 +27,7 @@ def read_health(cfg):
         return {'verified': False, 'services': {}, 'monitored': 0}
     services = {}
     for service in cfg['services']:
-        paths = list(dict.fromkeys(p for p in cfg.get('log_paths', {}).get(service, []) if p))
+        paths = expand_log_paths(cfg.get('log_paths', {}).get(service, []))
         states = [readers.get(service + ':' + p, {}) for p in paths]
         healthy = sum(s.get('state') == 'reading' for s in states)
         services[service] = {
