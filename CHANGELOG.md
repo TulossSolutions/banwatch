@@ -4,6 +4,34 @@ All notable changes to BanWatch are documented in this file.
 
 Versioning: `0.x.y` — **x** increments for new features or behavior changes, **y** for fixes and documentation. Until `1.0.0`, minor releases may still change configuration defaults.
 
+## [0.7.3] - 2026-12-31
+
+### Fixed
+- Rename the `nftables` chain from the reserved keyword `drop` to `banwatch_input` so `nft add chain` / `add rule` succeed on `nftables` 1.x
+- Hook `banwatch_input` at `priority -10` so bans run before UFW's default `priority 0` filter hook
+- Surface `nft` setup errors instead of suppressing them with `quiet=True`, only mark `_nft_base_ready` when setup succeeds, and repair incomplete existing tables during `reconcile(prepare=True)`
+
+## [0.7.2] - 2026-12-31
+
+### Fixed
+- Insert firewall blocks at position 1 (`iptables -I INPUT 1`, `iptables-restore` `-I INPUT 1`, `ufw insert 1 deny`) instead of appending after `ACCEPT` rules
+- Make `nftables` rule setup idempotent and use exact IP boundary matching in `_nft_contains()`
+- Open `/var/run/banwatch.pid` without truncating in `_acquire_lock()` so a duplicate `banwatch enable` cannot wipe the live PID
+- Treat CGNAT/Tailscale (`100.64.0.0/10`) as protected in `is_private_ip()`
+- Serialize `DetectorEngine._track_attempt()` with a lock and evict stale tracker entries to prevent duplicate-ban races and unbounded memory growth
+- Restrict `allow_known_bots` exemptions to `web` logs only
+- Move the generic `(401|403)` rule to the end of `web` patterns so high/medium probe rules match first, and drop the catch-all `404`/`500` status match
+- Add DST-safe `banned_until_at` epoch expiry with legacy backfill and `prune_old_attacks()` retention (`attack_retention_days`, default `90`)
+- Expand glob log paths at startup and during health checks, add `/var/log/nginx/*access.log` and `*error.log` to `web` defaults, and remove `/var/log/syslog` from `ssh`, `ftp`, `mail`, and `vpn` defaults
+
+### Changed
+- Change default `ban_duration` to `86400` (24h) and default `email_from` to `BanWatch <banwatch@localhost>`
+- Update `setup_wizard.py` to detect `nftables`, support multi-service selection, validate integer inputs, default `ban_duration` to `86400`, and remove the nonexistent port-based detection message
+- Remove unused `report_snapshots` table creation, `get_latest_report_snapshot()`, `save_report_snapshot()`, `get_top_offenders()`, and `report_views.delta()`
+
+### Added
+- Unit test suite in `tests/test_core.py` covering `Firewall`, `DetectorEngine`, `utils`, `daemon._acquire_lock`, and `database` expiry/pruning
+
 ## [0.7.1] - 2026-10-24
 
 ### Fixed

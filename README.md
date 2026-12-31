@@ -220,10 +220,10 @@ banwatch --version
 
 BanWatch automatically finds log files for the following services. If your logs live elsewhere, edit `/etc/banwatch/config.json`.
 
-### Web Servers (15 paths)
+### Web Servers (17 paths)
 | Service | Default Log Files |
 |---------|------------------|
-| **Nginx** | `/var/log/nginx/access.log`, `/var/log/nginx/error.log` |
+| **Nginx** | `/var/log/nginx/access.log`, `/var/log/nginx/error.log`, `/var/log/nginx/*access.log`, `/var/log/nginx/*error.log` |
 | **Apache2** | `/var/log/apache2/access.log`, `/var/log/apache2/error.log` |
 | **Apache (httpd)** | `/var/log/httpd/access_log`, `/var/log/httpd/error_log`, `/var/log/apache/access.log`, `/var/log/apache/error.log` |
 | **Lighttpd** | `/var/log/lighttpd/access.log`, `/var/log/lighttpd/error.log` |
@@ -263,12 +263,12 @@ BanWatch automatically finds log files for the following services. If your logs 
 ### Other Services
 | Service | Default Log File | What It Detects |
 |---------|------------------|-----------------|
-| **SSH** | `/var/log/auth.log`, `/var/log/secure`, `/var/log/syslog` | Failed passwords, invalid users |
-| **FTP** | `/var/log/vsftpd.log`, `/var/log/proftpd/proftpd.log`, `/var/log/pure-ftpd/transfer.log`, `/var/log/syslog` | Failed logins |
-| **Mail** | `/var/log/mail.log`, `/var/log/maillog`, `/var/log/postfix.log`, `/var/log/dovecot.log`, `/var/log/syslog` | SASL/auth failures, IMAP/POP3 brute force |
-| **VPN** | `/var/log/openvpn.log`, `/var/log/openvpn-status.log`, `/var/log/wireguard.log`, `/var/log/syslog` | TLS/auth errors, invalid peers |
+| **SSH** | `/var/log/auth.log`, `/var/log/secure` | Failed passwords, invalid users |
+| **FTP** | `/var/log/vsftpd.log`, `/var/log/proftpd/proftpd.log`, `/var/log/pure-ftpd/transfer.log` | Failed logins |
+| **Mail** | `/var/log/mail.log`, `/var/log/maillog`, `/var/log/postfix.log`, `/var/log/dovecot.log` | SASL/auth failures, IMAP/POP3 brute force |
+| **VPN** | `/var/log/openvpn.log`, `/var/log/openvpn-status.log`, `/var/log/wireguard.log` | TLS/auth errors, invalid peers |
 
-**Total: 6 service categories, 39 log file paths.** All matching paths per service are watched (e.g., both `access.log` and `error.log`). Wildcards (e.g., `postgresql-*.log`, `elasticsearch/*.log`) are expanded automatically.
+**Total: 6 service categories, 37 log file paths.** All matching paths per service are watched (e.g., both `access.log` and `error.log`). Wildcards (e.g., `/var/log/nginx/*access.log`, `postgresql-*.log`, `elasticsearch/*.log`) are expanded automatically at startup and during health checks.
 
 ---
 
@@ -309,12 +309,14 @@ sudo systemctl restart banwatch   # apply changes (or: banwatch disable && banwa
     "report_frequency": "daily, weekly, or monthly",
     "dry_run": "Detect and report only; never modify the firewall (true/false)",
     "block_private": "Allow quarantining private/loopback IPs (true/false, default false)",
-    "ban_duration": "Seconds a quarantine lasts before auto-release; 0 = permanent (default 0)",
-    "ban_escalation": "Multiplier applied to each repeat offense, e.g. 2 = 1h, 2h, 4h... (default 2)",
+    "allow_known_bots": "Never quarantine known legitimate bots like Google, Bing, LLM crawlers on web logs (true/false, default true)",
+    "ban_duration": "Seconds a quarantine lasts before auto-release; 0 = permanent (default 86400)",
+    "ban_escalation": "Multiplier applied to each repeat offense, e.g. 2 = 1d, 2d, 4d... (default 2)",
+    "attack_retention_days": "Days to retain rows in the attacks table; 0 = keep forever (default 90)",
     "rules_file": "Path to custom rules JSON merged over built-in signatures",
     "webhooks": "List of {'type': 'slack'|'discord'|'generic', 'url': ...} for report digests"
   },
-  "firewall": "ufw",
+  "firewall": "nftables",
   "threshold": 5,
   "window": 300,
   "services": ["ssh", "web", "database", "mail"],
@@ -329,8 +331,10 @@ sudo systemctl restart banwatch   # apply changes (or: banwatch disable && banwa
   "report_frequency": "weekly",
   "dry_run": false,
   "block_private": false,
-  "ban_duration": 0,
+  "allow_known_bots": true,
+  "ban_duration": 86400,
   "ban_escalation": 2,
+  "attack_retention_days": 90,
   "rules_file": "/etc/banwatch/rules.json",
   "webhooks": [
     {"type": "slack", "url": "https://hooks.slack.com/services/XXX"}
@@ -351,9 +355,11 @@ sudo systemctl restart banwatch   # apply changes (or: banwatch disable && banwa
 | `email` | One bare recipient address, without a display name (optional, `null` to disable) | `"you@domain.com"` or `null` |
 | `report_frequency` | How often to email reports | `"daily"`, `"weekly"`, `"monthly"` |
 | `dry_run` | Detect and report only, never block | `true` or `false` (default `false`) |
-| `block_private` | Allow quarantining private/loopback IPs | `true` or `false` (default `false`) |
-| `ban_duration` | Seconds a quarantine lasts before auto-release | `0` (permanent, default), or e.g. `3600` |
+| `block_private` | Allow quarantining private/loopback/link-local/CGNAT (`100.64.0.0/10`) IPs | `true` or `false` (default `false`) |
+| `allow_known_bots` | Skip known legitimate crawler user-agents on `web` logs only (not rDNS-verified) | `true` or `false` (default `true`) |
+| `ban_duration` | Seconds a quarantine lasts before auto-release | `86400` (24h default), `0` (permanent), or e.g. `3600` |
 | `ban_escalation` | Duration multiplier per repeat offense (see Ban List) | number ≥ `1` (default `2`) |
+| `attack_retention_days` | Days to retain rows in the `attacks` table (`0` = keep forever) | integer ≥ `0` (default `90`) |
 | `rules_file` | Custom rules JSON merged over built-ins | path string |
 | `webhooks` | Report digest destinations | list of `{"type", "url"}` |
 
@@ -371,12 +377,12 @@ Each rule carries a **severity** that maps to a **weight**. The detector sums th
 
 | Severity | Weight | Example |
 |----------|--------|---------|
-| `low` | 1 | Web 401/403/404/500, TLS/SSL handshake noise, connection-closed noise |
+| `low` | 1 | Web 401/403, TLS/SSL handshake noise, connection-closed noise |
 | `medium` | 2 | Authorization failures |
 | `high` | 3 | SSH/FTP/DB/mail/VPN auth failures, web basic-auth failures, SQLi, path traversal, XSS |
 | `critical` | 4 | Reserved for custom rules |
 
-With the default `threshold: 5`, two high-severity SSH failures (3 + 3 = 6) trigger quarantine, while a lone 404 (1) needs five hits to matter.
+With the default `threshold: 5`, two high-severity SSH failures (3 + 3 = 6) trigger quarantine, while a lone 401/403 (1) needs five hits to matter. Specific high/medium web probe rules (e.g., `.env`, SQLi, path traversal, XSS) are evaluated before the generic `401/403` rule so attack probes aren't downgraded to `low`.
 
 ### Custom Rules
 
@@ -407,7 +413,7 @@ sudo banwatch test-line ssh "Failed password for root from 1.2.3.4 port 22"
 
 When an IP's cumulative rule weight reaches the threshold (default: score 5 within 300s), it is:
 
-1. **Blocked** via `iptables`, `ufw`, or `nftables`
+1. **Blocked** via `nftables` (O(1) set lookup in `inet banwatch` chain `banwatch_input` at `priority -10`), `iptables` (inserted at `INPUT` position 1), or `ufw` (`insert 1 deny`) so rules take precedence over UFW `ACCEPT` rules
 2. **Logged** as quarantined in `/etc/banwatch/banwatch.db` only after the firewall command succeeds
 3. **Tracked** with score, service, and timestamps
 
@@ -415,11 +421,11 @@ In `dry_run` or with `firewall: "none"`, detection events are still recorded, bu
 
 When the daemon starts in blocking mode, BanWatch processes elapsed temporary quarantines, then reconciles the remaining active database quarantines with the selected firewall backend before starting the log readers. Existing rules are retained and only missing rules are restored. A failed or incomplete reconciliation is logged and remains visible in the report warning.
 
-By default **private IPs are never banned** (RFC1918, loopback, link-local). Set `"block_private": true` in config to allow it — for example on isolated test networks. Trusted ranges in `allowlist` are always skipped first.
+By default **private and non-global IPs are never banned** (RFC1918, loopback, link-local, and CGNAT/Tailscale `100.64.0.0/10`). Set `"block_private": true` in config to allow it — for example on isolated test networks. Trusted ranges in `allowlist` are always skipped first.
 
 ### Ban Duration & Escalation
 
-By default bans are **permanent** until you run `sudo banwatch release`. To avoid locking out legitimate users on a false positive, set `"ban_duration"` to a number of seconds (e.g. `3600`). When it expires, the daemon removes the firewall rule and marks the ban `expired`.
+By default bans last **24 hours** (`ban_duration: 86400`) and expire using DST-safe Unix epoch timestamps. When a ban expires, the daemon removes the firewall rule and marks the ban `expired`. Set `"ban_duration": 0` for permanent bans until you run `sudo banwatch release`.
 
 Freed offenders don't get an amnesty — **each time an IP is banned again it gets a longer ban**. The duration is `ban_duration × ban_escalation^(attempts−1)`:
 
@@ -468,7 +474,7 @@ sudo banwatch report --format csv    # ban list as CSV
 
 Files are saved to `/var/log/banwatch/`. HTML reports can be emailed as multipart text/HTML via the system `sendmail` interface and/or pushed to **webhooks** as a text digest. GNU `mail` is retained as an HTML-only fallback when `sendmail` is unavailable.
 
-Set `email_from` to an authorized sender (default `BanWatch <hello@tuloss.com>`) and optionally set `report_hostname` to a recognizable server label. These fields are validated to reject header injection. A successful email means the local transport accepted it, not that the recipient received it.
+Set `email_from` to an authorized sender (default `BanWatch <banwatch@localhost>`) and optionally set `report_hostname` to a recognizable server label. These fields are validated to reject header injection. A successful email means the local transport accepted it, not that the recipient received it.
 
 The `email` recipient must be a single bare address, such as `admin@example.com`. Display-name forms such as `Admin <admin@example.com>`, recipient lists, and control characters are rejected. Display names remain supported for the `email_from` sender, such as `BanWatch <hello@tuloss.com>`. Use `null` to disable email reports.
 
@@ -582,7 +588,7 @@ Prefer `systemctl` over `sudo banwatch enable`/`disable` when the service is ins
 
    ```bash
    # iptables
-   sudo iptables -S | grep banwatch
+   sudo iptables -S INPUT | grep -- '-j DROP'
 
    # ufw
    sudo ufw status numbered
