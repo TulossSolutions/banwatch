@@ -489,8 +489,8 @@ class TransportAndHealthTests(unittest.TestCase):
         def snapshot(elements):
             return json.dumps({'nftables':[
                 {'set':{'name':'banned','elem':elements}},
-                {'chain':{'name':'drop','hook':'input'}},
-                {'rule':{'chain':'drop','expr':[match,{'drop':None}]}},
+                {'chain':{'name':'banwatch_input','hook':'input'}},
+                {'rule':{'chain':'banwatch_input','expr':[match,{'drop':None}]}},
             ]})
         snapshots=iter([snapshot(['203.0.113.1']),snapshot(['203.0.113.1','203.0.113.2'])])
         calls=[]

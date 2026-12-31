@@ -9,6 +9,7 @@ from typing import List
 from .utils import validate_ip
 
 BACKENDS = ("iptables", "ufw", "nftables", "none")
+NFT_CHAIN = "banwatch_input"
 
 
 class Firewall:
@@ -92,7 +93,7 @@ class Firewall:
                 return False
             objects = json.loads(proc.stdout)["nftables"]
             return any(
-                o.get("rule", {}).get("chain") == "drop"
+                o.get("rule", {}).get("chain") == NFT_CHAIN
                 and {"match": {"op": "==", "left": {"payload": {"protocol": "ip", "field": "saddr"}}, "right": "@banned"}} in o["rule"].get("expr", [])
                 and {"drop": None} in o["rule"].get("expr", [])
                 for o in objects
@@ -104,21 +105,20 @@ class Firewall:
     def _nft_base(self):
         if self._nft_base_ready:
             return
-        self._run(["nft", "add", "table", "inet", "banwatch"], quiet=True)
-        self._run(
-            ["nft", "add", "chain", "inet", "banwatch", "drop", "{ type filter hook input priority 0 ; policy accept ; }"],
-            quiet=True,
+        ok = (
+            self._run(["nft", "add", "table", "inet", "banwatch"]) == 0
+            and self._run(
+                ["nft", "add", "chain", "inet", "banwatch", NFT_CHAIN, "{ type filter hook input priority -10 ; policy accept ; }"]
+            ) == 0
+            and self._run(
+                ["nft", "add", "set", "inet", "banwatch", "banned", "{ type ipv4_addr ; }"]
+            ) == 0
         )
-        self._run(
-            ["nft", "add", "set", "inet", "banwatch", "banned", "{ type ipv4_addr ; }"],
-            quiet=True,
-        )
-        if not self._nft_rule_exists():
-            self._run(
-                ["nft", "add", "rule", "inet", "banwatch", "drop", "ip saddr @banned counter drop"],
-                quiet=True,
-            )
-        self._nft_base_ready = True
+        if ok and not self._nft_rule_exists():
+            ok = self._run(
+                ["nft", "add", "rule", "inet", "banwatch", NFT_CHAIN, "ip saddr @banned counter drop"]
+            ) == 0
+        self._nft_base_ready = ok
 
     def _nft_block(self, ip: str) -> bool:
         self._nft_base()
@@ -165,6 +165,15 @@ class Firewall:
         if self.backend != 'nftables':
             raise ValueError('firewall backend cannot list rules')
 
+        def _parse_nft(raw):
+            objects = json.loads(raw)['nftables']
+            sets = [o['set'] for o in objects if 'set' in o and o['set'].get('name') == 'banned']
+            chains = [o['chain'] for o in objects if 'chain' in o and o['chain'].get('name') == NFT_CHAIN and o['chain'].get('hook') == 'input']
+            linked = any(o.get('rule', {}).get('chain') == NFT_CHAIN and
+                         {'match': {'op': '==', 'left': {'payload': {'protocol': 'ip', 'field': 'saddr'}}, 'right': '@banned'}} in o['rule'].get('expr', []) and
+                         {'drop': None} in o['rule'].get('expr', []) for o in objects if 'rule' in o)
+            return sets, chains, linked
+
         try:
             proc = subprocess.run(
                 ['nft', '-j', 'list', 'table', 'inet', 'banwatch'],
@@ -178,12 +187,14 @@ class Firewall:
                 ['nft', '-j', 'list', 'table', 'inet', 'banwatch'],
                 capture_output=True, text=True, timeout=10, check=True,
             )
-        objects = json.loads(proc.stdout)['nftables']
-        sets = [o['set'] for o in objects if 'set' in o and o['set'].get('name') == 'banned']
-        chains = [o['chain'] for o in objects if 'chain' in o and o['chain'].get('name') == 'drop' and o['chain'].get('hook') == 'input']
-        linked = any(o.get('rule', {}).get('chain') == 'drop' and
-                     {'match': {'op': '==', 'left': {'payload': {'protocol': 'ip', 'field': 'saddr'}}, 'right': '@banned'}} in o['rule'].get('expr', []) and
-                     {'drop': None} in o['rule'].get('expr', []) for o in objects if 'rule' in o)
+        sets, chains, linked = _parse_nft(proc.stdout)
+        if (not sets or not chains or not linked) and prepare:
+            self._nft_base()
+            proc = subprocess.run(
+                ['nft', '-j', 'list', 'table', 'inet', 'banwatch'],
+                capture_output=True, text=True, timeout=10, check=True,
+            )
+            sets, chains, linked = _parse_nft(proc.stdout)
         if not sets or not chains or not linked:
             raise ValueError('nftables banwatch table is incomplete')
         self._nft_base_ready = True

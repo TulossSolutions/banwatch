@@ -27,8 +27,8 @@ class FirewallCoreTests(unittest.TestCase):
             {
                 "nftables": [
                     {"set": {"name": "banned", "elem": []}},
-                    {"chain": {"name": "drop", "hook": "input"}},
-                    {"rule": {"chain": "drop", "expr": [match, {"drop": None}]}},
+                    {"chain": {"name": "banwatch_input", "hook": "input"}},
+                    {"rule": {"chain": "banwatch_input", "expr": [match, {"drop": None}]}},
                 ]
             }
         )
@@ -64,7 +64,7 @@ class FirewallCoreTests(unittest.TestCase):
         add_rules = [c for c in run_cmds if c[:3] == ["nft", "add", "rule"]]
         self.assertEqual(
             add_rules,
-            [["nft", "add", "rule", "inet", "banwatch", "drop", "ip saddr @banned counter drop"]],
+            [["nft", "add", "rule", "inet", "banwatch", "banwatch_input", "ip saddr @banned counter drop"]],
         )
 
     def test_nft_contains_uses_exact_ip_match(self):
