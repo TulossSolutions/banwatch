@@ -4,6 +4,24 @@ All notable changes to BanWatch are documented in this file.
 
 Versioning: `0.x.y` — **x** increments for new features or behavior changes, **y** for fixes and documentation. Until `1.0.0`, minor releases may still change configuration defaults.
 
+## [0.8.0] - 2027-01-01
+
+### Added
+- Forward-confirmed reverse DNS verification for `allow_known_bots` (`verify_bots_rdns`, default `true`) with TTL cache to block spoofed bot user-agents
+- IPv6 support across `validate_ip`, allowlists, private-IP checks, log signatures, `ip6tables`/`ip6tables-restore`, `ufw`, and `nftables` (`banned6` set)
+- Docker / `FORWARD` chain support via `block_forward` (`DOCKER-USER` for `iptables`/`ip6tables`, `banwatch_forward` hook for `nftables`)
+- `systemd-journald` log source via `journald:<unit>` entries in `log_paths`, with automatic SSH fallback in `banwatch setup`
+- Real-time ban webhook alerts via `notify_on_ban` and `ban_alert_cooldown`
+- Per-service `service_overrides` for `threshold`, `window`, `ban_duration`, and `ban_escalation`
+- Operator CLI additions: `banwatch ban <IP>`, `banwatch reload` (`SIGHUP` hot-reload), `banwatch status --active --all --json`, and automatic unban when adding an active IP/CIDR via `banwatch allowlist add`
+- Cloudflare Firewall Access Rules backend (`firewall: "cloudflare"`, stdlib-only)
+- Dynamic glob discovery for newly added log files (every 300s) without restarting the daemon
+- Prometheus textfile metrics export (`prometheus_metrics_path`)
+- Debian package build script (`scripts/build_deb.sh`), GitHub Actions release workflow (`.github/workflows/release.yml`), and pinned version / SHA256 verification options in `install.sh` (`BANWATCH_VERSION`, `BANWATCH_SHA256`)
+
+### Changed
+- `SYSTEMD_UNIT` now includes `ExecReload=/bin/kill -HUP $MAINPID`
+
 ## [0.7.3] - 2026-12-31
 
 ### Fixed

@@ -9,7 +9,9 @@ set -eu
 #
 # Environment overrides:
 #   PREFIX=/usr/local
+#   BANWATCH_VERSION=0.8.0 (downloads pinned tag v0.8.0)
 #   BANWATCH_REF=main
+#   BANWATCH_SHA256=<expected sha256 of downloaded archive>
 #   BANWATCH_REPO=https://github.com/TulossSolutions/banwatch
 #   RUN_SETUP=1
 #   INSTALL_SYSTEMD=1
@@ -19,7 +21,9 @@ PREFIX="${PREFIX:-/usr/local}"
 BIN_DIR="${BIN_DIR:-$PREFIX/bin}"
 LIB_ROOT="${LIB_ROOT:-$PREFIX/lib/banwatch}"
 BANWATCH_REPO="${BANWATCH_REPO:-https://github.com/TulossSolutions/banwatch}"
+BANWATCH_VERSION="${BANWATCH_VERSION:-}"
 BANWATCH_REF="${BANWATCH_REF:-main}"
+BANWATCH_SHA256="${BANWATCH_SHA256:-}"
 RUN_SETUP="${RUN_SETUP:-0}"
 INSTALL_SYSTEMD="${INSTALL_SYSTEMD:-0}"
 START_SERVICE="${START_SERVICE:-0}"
@@ -72,14 +76,35 @@ download_source() {
     need_cmd tar
     TMP_DIR="$(make_temp_dir)"
     archive="$TMP_DIR/banwatch.tar.gz"
+    if [ -n "$BANWATCH_VERSION" ]; then
+        tag="v${BANWATCH_VERSION#v}"
+        archive_url="$BANWATCH_REPO/archive/refs/tags/$tag.tar.gz"
+    else
+        archive_url="$BANWATCH_REPO/archive/refs/heads/$BANWATCH_REF.tar.gz"
+    fi
 
     if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$BANWATCH_REPO/archive/refs/heads/$BANWATCH_REF.tar.gz" -o "$archive"
+        curl -fsSL "$archive_url" -o "$archive"
     elif command -v wget >/dev/null 2>&1; then
-        wget -qO "$archive" "$BANWATCH_REPO/archive/refs/heads/$BANWATCH_REF.tar.gz"
+        wget -qO "$archive" "$archive_url"
     else
         echo "Missing curl or wget to download BanWatch." >&2
         exit 1
+    fi
+
+    if [ -n "$BANWATCH_SHA256" ]; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$archive" | awk '{print $1}')"
+        elif command -v shasum >/dev/null 2>&1; then
+            actual="$(shasum -a 256 "$archive" | awk '{print $1}')"
+        else
+            echo "Missing sha256sum/shasum to verify BANWATCH_SHA256." >&2
+            exit 1
+        fi
+        if [ "$actual" != "$BANWATCH_SHA256" ]; then
+            echo "Checksum mismatch: expected $BANWATCH_SHA256, got $actual" >&2
+            exit 1
+        fi
     fi
 
     tar -xzf "$archive" -C "$TMP_DIR"

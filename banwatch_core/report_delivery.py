@@ -1,6 +1,7 @@
 import json
 import logging
 import shutil
+import socket
 import subprocess
 import urllib.request
 from email.message import EmailMessage
@@ -59,3 +60,14 @@ def send_webhooks(hooks, text):
             successful = False
             logging.warning('Report webhook failed (%s); endpoint redacted', hook.get('type', 'generic'))
     return successful
+
+
+def send_ban_alert(cfg: dict, ip: str, service: str, reason: str, suppressed: int = 0) -> bool:
+    hooks = cfg.get('webhooks', [])
+    if not hooks:
+        return True
+    host = cfg.get('report_hostname') or socket.gethostname()
+    text = f"BanWatch [{host}] quarantined {ip} ({service}): {reason}"
+    if suppressed > 0:
+        text += f" (+{suppressed} more during cooldown)"
+    return send_webhooks(hooks, text)

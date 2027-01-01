@@ -145,15 +145,24 @@ class DetectorCoreTests(unittest.TestCase):
                 "firewall": "iptables",
                 "threshold": 10,
                 "allow_known_bots": True,
+                "verify_bots_rdns": True,
             }
         )
         fw = Mock()
         engine = DetectorEngine(cfg, self.db, fw)
-        web_line = '93.184.216.1 - - [31/Dec/2026:12:00:00 +0000] "GET /.env HTTP/1.1" 403 123 "-" "Googlebot/2.1"'
+        web_line_ok = '93.184.216.1 - - [31/Dec/2026:12:00:00 +0000] "GET /.env HTTP/1.1" 403 123 "-" "Googlebot/2.1"'
+        web_line_spoof = '93.184.216.3 - - [31/Dec/2026:12:00:00 +0000] "GET /.env HTTP/1.1" 403 123 "-" "Googlebot/2.1"'
         ssh_line = "Dec 31 12:00:00 host sshd[123]: Invalid user googlebot from 93.184.216.2 port 55555"
-        engine._analyze("web", web_line)
-        engine._analyze("ssh", ssh_line)
+
+        def fake_rdns(ip, line, verify_rdns=True):
+            return ip == "93.184.216.1"
+
+        with patch("banwatch_core.detector.verify_known_bot", side_effect=fake_rdns):
+            engine._analyze("web", web_line_ok)
+            engine._analyze("web", web_line_spoof)
+            engine._analyze("ssh", ssh_line)
         self.assertNotIn("93.184.216.1", engine.tracker)
+        self.assertIn("93.184.216.3", engine.tracker)
         self.assertIn("93.184.216.2", engine.tracker)
 
     def test_expand_log_paths_and_scan_existing_use_globs(self):

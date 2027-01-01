@@ -12,7 +12,7 @@ from .detector import DetectorEngine
 from .firewall import Firewall
 from .paths import PID_FILE, REPORT_DIR
 from .reporter import Reporter
-from .monitoring import write_health
+from .monitoring import write_health, write_prometheus_metrics
 from .utils import sudo_check
 
 try:
@@ -26,11 +26,35 @@ class Daemon:
         self.cfg = cfg or load_config()
         self.db = BanwatchDB()
         self.fw = Firewall(
-            self.cfg["firewall"], dry_run=self.cfg.get("dry_run", False)
+            self.cfg["firewall"],
+            dry_run=self.cfg.get("dry_run", False),
+            block_forward=self.cfg.get("block_forward", False),
+            cloudflare=self.cfg.get("cloudflare"),
         )
         self.detector = DetectorEngine(self.cfg, self.db, self.fw)
         self.reporter = Reporter(self.db, self.cfg)
         self._shutdown = threading.Event()
+        self._reload_requested = threading.Event()
+
+    def handle_reload(self):
+        """Reload config.json and rules.json without dropping in-memory state."""
+        try:
+            new_cfg = load_config()
+        except Exception as exc:
+            logging.error("Config reload failed; keeping active configuration: %s", exc)
+            return False
+        self.cfg = new_cfg
+        self.fw = Firewall(
+            self.cfg["firewall"],
+            dry_run=self.cfg.get("dry_run", False),
+            block_forward=self.cfg.get("block_forward", False),
+            cloudflare=self.cfg.get("cloudflare"),
+        )
+        self.detector.fw = self.fw
+        self.detector.reload(self.cfg)
+        self.reporter = Reporter(self.db, self.cfg)
+        logging.info("BanWatch configuration and rules reloaded.")
+        return True
 
     def run(self):
         PID_FILE.write_text(str(os.getpid()))
@@ -41,6 +65,8 @@ class Daemon:
 
         signal.signal(signal.SIGTERM, lambda signum, frame: self.shutdown())
         signal.signal(signal.SIGINT, lambda signum, frame: self.shutdown())
+        if hasattr(signal, "SIGHUP"):
+            signal.signal(signal.SIGHUP, lambda signum, frame: self._reload_requested.set())
 
         log_path = REPORT_DIR / "banwatch.log"
         logging.basicConfig(
@@ -72,10 +98,20 @@ class Daemon:
         next_health_check = 0
         next_expiry_check = time.time() + 30
         next_prune_check = time.time() + 86400
+        next_glob_refresh = time.time() + 300
 
         try:
             while not self._shutdown.is_set():
                 time.sleep(1)
+                if self._reload_requested.is_set():
+                    self._reload_requested.clear()
+                    self.handle_reload()
+                if time.time() >= next_glob_refresh:
+                    try:
+                        self.detector.refresh_watchers()
+                    except Exception:
+                        logging.exception("Could not refresh log watchers")
+                    next_glob_refresh = time.time() + 300
                 if time.time() >= next_expiry_check:
                     self._expire_due_bans()
                     next_expiry_check = time.time() + 30
@@ -90,6 +126,9 @@ class Daemon:
                 if time.time() >= next_health_check:
                     try:
                         write_health(self.detector)
+                        prom_path = self.cfg.get("prometheus_metrics_path")
+                        if prom_path:
+                            write_prometheus_metrics(prom_path, self.db, self.detector, self.cfg)
                         self.reporter.run_scheduled()
                     except Exception:
                         logging.exception('Could not update report health or schedule')

@@ -11,29 +11,38 @@ SEVERITY_WEIGHTS = {
     "critical": 4,
 }
 
+IP_RE = (
+    r"(?:\d+\.\d+\.\d+\.\d+"
+    r"|(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}"
+    r"|(?:[0-9a-fA-F]{1,4}:){1,6}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,5})?"
+    r"|:(?::[0-9a-fA-F]{1,4}){1,7}"
+    r")"
+)
+
 SERVICE_SIGNATURES = {
     "ssh": {
         "patterns": [
-            {"pattern": r"Failed password for .* from (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"Invalid user .* from (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"Connection closed by (?P<ip>\d+\.\d+\.\d+\.\d+) port", "severity": "low"},
-            {"pattern": r"Connection closed by (?:authenticating user|invalid user) \S+ (?P<ip>\d+\.\d+\.\d+\.\d+) port", "severity": "high"},
-            {"pattern": r"pam_unix\(sshd:auth\): authentication failure.*rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"banner exchange: Connection from (?P<ip>\d+\.\d+\.\d+\.\d+) port \d+: invalid format", "severity": "medium"},
-            {"pattern": r"Connection reset by (?P<ip>\d+\.\d+\.\d+\.\d+) port \d+", "severity": "medium"},
-            {"pattern": r"reverse mapping checking getaddrinfo for .*\[(?P<ip>\d+\.\d+\.\d+\.\d+)\] failed", "severity": "low"},
+            {"pattern": r"Failed password for .* from (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"Invalid user .* from (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"Connection closed by (?P<ip>" + IP_RE + r") port", "severity": "low"},
+            {"pattern": r"Connection closed by (?:authenticating user|invalid user) \S+ (?P<ip>" + IP_RE + r") port", "severity": "high"},
+            {"pattern": r"pam_unix\(sshd:auth\): authentication failure.*rhost=(?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"banner exchange: Connection from (?P<ip>" + IP_RE + r") port \d+: invalid format", "severity": "medium"},
+            {"pattern": r"Connection reset by (?P<ip>" + IP_RE + r") port \d+", "severity": "medium"},
+            {"pattern": r"reverse mapping checking getaddrinfo for .*\[(?P<ip>" + IP_RE + r")\] failed", "severity": "low"},
         ],
         "log_guesses": [
             "/var/log/auth.log",
             "/var/log/secure",
         ],
+        "journald_units": ["ssh.service", "sshd.service"],
         "ports": [22],
     },
     "ftp": {
         "patterns": [
-            {"pattern": r"FAIL LOGIN: Client \"(?P<ip>\d+\.\d+\.\d+\.\d+)\"", "severity": "high"},
-            {"pattern": r"Authentication failed for user .* from (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"LOGIN FAILED.*ip=\[(?P<ip>\d+\.\d+\.\d+\.\d+)\]", "severity": "high"},
+            {"pattern": r"FAIL LOGIN: Client \"(?P<ip>" + IP_RE + r")\"", "severity": "high"},
+            {"pattern": r"Authentication failed for user .* from (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"LOGIN FAILED.*ip=\[(?P<ip>" + IP_RE + r")\]", "severity": "high"},
         ],
         "log_guesses": [
             "/var/log/vsftpd.log",
@@ -44,28 +53,28 @@ SERVICE_SIGNATURES = {
     },
     "web": {
         "patterns": [
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\".*(union(?:\s|%20|\+)+(?:all(?:\s|%20|\+)+)?select\b|('|%27)(?:[^\"&]{0,40}?(?:%20|\+|\s|%09))?(?:or|and|union|select)(?!\w)|\bdrop\s+table\b|\binformation_schema\b|(?:sleep|benchmark|waitfor)\s*[\(%]|\b0x[0-9a-f]{6,}|\bchar\s*[\(%]\s*\d+|(?:select|insert|update|delete)\b[^\"&]{0,40}\b(?:0x|char|concat|substring|version|@@version)\b).*\"", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\".*(\.\./|\.\.\\|%2e%2e|\.%2e|%%32%65|%c0%ae|/etc/passwd).*\"", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*eval-stdin\.php", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"(GET|POST)[^\"]*(allow_url_include|auto_prepend_file|php://input)", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"CONNECT [^\"]+:\d+ HTTP", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"(GET|POST)[^\"]*(/\.env(\.\w+)?\b|\.git/(config|HEAD)|aws_config|aws-secret|azure-credential|gcp-key|tfstate|selfsigned|gitlab-secret|secrets\.ya?ml|claude_desktop_config|elasticsearch\.ya?ml|mailcow\.conf|docker-compose[^\"]*\.ya?ml|wp-config)", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*%2e(?:env|git|config|ini|yml|yaml|sql|json|key|log|tfstate|lock|info|bak|tmp|php|ts|xml)", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"(GET|POST)[^\"]*/?\.(?:openclaw|cursor|aider|continue|codex|claude|hermes|mcp)\b", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"(GET|POST)[^\"]*/?\.(?:bashrc|bash_profile|zshrc|profile|htaccess|htpasswd|envrc|amplifyrc)\b", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*(invokefunction|call_user_func_array|pearcmd)", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*phpinfo", "severity": "medium"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*(wlwmanifest\.xml|xmlrpc\.php)", "severity": "medium"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*XDEBUG_SESSION_START", "severity": "medium"},
-            {"pattern": r"open\(\) \"(?!.*404\.html)[^\"]*\" failed \(2: No such file or directory\).*client: (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "low"},
-            {"pattern": r"access forbidden by rule.*client: (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "low"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*mstshash=", "severity": "medium"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\".*((?:<|%3c)script|javascript:|(?:onerror|onload|onclick|onfocus)=|(?:alert|prompt|confirm|eval)\s*(?:\(|%28)|document\.cookie|fromCharCode|data:text/html).*\"", "severity": "high"},
-            {"pattern": r"user \"[^\"]+\" was not found.*client: (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"no user/password was provided for basic authentication.*client: (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"SSL handshake failed.*client: (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "low"},
-            {"pattern": r"\[client (?P<ip>\d+\.\d+\.\d+\.\d+):\d+\].*(AH01617|AH01618)", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*\"(GET|POST).*HTTP.*\" (401|403)", "severity": "low"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\".*(union(?:\s|%20|\+)+(?:all(?:\s|%20|\+)+)?select\b|('|%27)(?:[^\"&]{0,40}?(?:%20|\+|\s|%09))?(?:or|and|union|select)(?!\w)|\bdrop\s+table\b|\binformation_schema\b|(?:sleep|benchmark|waitfor)\s*[\(%]|\b0x[0-9a-f]{6,}|\bchar\s*[\(%]\s*\d+|(?:select|insert|update|delete)\b[^\"&]{0,40}\b(?:0x|char|concat|substring|version|@@version)\b).*\"", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\".*(\.\./|\.\.\\|%2e%2e|\.%2e|%%32%65|%c0%ae|/etc/passwd).*\"", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*eval-stdin\.php", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"(GET|POST)[^\"]*(allow_url_include|auto_prepend_file|php://input)", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"CONNECT [^\"]+:\d+ HTTP", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"(GET|POST)[^\"]*(/\.env(\.\w+)?\b|\.git/(config|HEAD)|aws_config|aws-secret|azure-credential|gcp-key|tfstate|selfsigned|gitlab-secret|secrets\.ya?ml|claude_desktop_config|elasticsearch\.ya?ml|mailcow\.conf|docker-compose[^\"]*\.ya?ml|wp-config)", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*%2e(?:env|git|config|ini|yml|yaml|sql|json|key|log|tfstate|lock|info|bak|tmp|php|ts|xml)", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"(GET|POST)[^\"]*/?\.(?:openclaw|cursor|aider|continue|codex|claude|hermes|mcp)\b", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"(GET|POST)[^\"]*/?\.(?:bashrc|bash_profile|zshrc|profile|htaccess|htpasswd|envrc|amplifyrc)\b", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*(invokefunction|call_user_func_array|pearcmd)", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*phpinfo", "severity": "medium"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*(wlwmanifest\.xml|xmlrpc\.php)", "severity": "medium"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*XDEBUG_SESSION_START", "severity": "medium"},
+            {"pattern": r"open\(\) \"(?!.*404\.html)[^\"]*\" failed \(2: No such file or directory\).*client: (?P<ip>" + IP_RE + r")", "severity": "low"},
+            {"pattern": r"access forbidden by rule.*client: (?P<ip>" + IP_RE + r")", "severity": "low"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*mstshash=", "severity": "medium"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\".*((?:<|%3c)script|javascript:|(?:onerror|onload|onclick|onfocus)=|(?:alert|prompt|confirm|eval)\s*(?:\(|%28)|document\.cookie|fromCharCode|data:text/html).*\"", "severity": "high"},
+            {"pattern": r"user \"[^\"]+\" was not found.*client: (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"no user/password was provided for basic authentication.*client: (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"SSL handshake failed.*client: (?P<ip>" + IP_RE + r")", "severity": "low"},
+            {"pattern": r"\[client (?P<ip>" + IP_RE + r"):\d+\].*(AH01617|AH01618)", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*\"(GET|POST).*HTTP.*\" (401|403)", "severity": "low"},
         ],
         "log_guesses": [
             "/var/log/nginx/access.log",
@@ -90,15 +99,15 @@ SERVICE_SIGNATURES = {
     },
     "database": {
         "patterns": [
-            {"pattern": r"\[(?P<ip>\d+\.\d+\.\d+\.\d+)\].*authentication failed", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*Access denied for user", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*FATAL:.*password authentication failed", "severity": "high"},
-            {"pattern": r"FATAL:.*password authentication failed for user \"(?P<user>\w+)\" from (?P<ip>\d+\.\d+\.\d+\.\d+)", "severity": "high"},
-            {"pattern": r"FATAL:.*no pg_hba.conf entry for host \"(?P<ip>\d+\.\d+\.\d+\.\d+)\".*user \"(?P<user>\w+)\"", "severity": "critical"},
-            {"pattern": r"\[(?P<ip>\d+\.\d+\.\d+\.\d+)\].*unsupported frontend protocol", "severity": "medium"},
-            {"pattern": r"\[(?P<ip>\d+\.\d+\.\d+\.\d+)\].*no PostgreSQL user name specified", "severity": "medium"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*Authentication failed", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*not authorized", "severity": "medium"},
+            {"pattern": r"\[(?P<ip>" + IP_RE + r")\].*authentication failed", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*Access denied for user", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*FATAL:.*password authentication failed", "severity": "high"},
+            {"pattern": r"FATAL:.*password authentication failed for user \"(?P<user>\w+)\" from (?P<ip>" + IP_RE + r")", "severity": "high"},
+            {"pattern": r"FATAL:.*no pg_hba.conf entry for host \"(?P<ip>" + IP_RE + r")\".*user \"(?P<user>\w+)\"", "severity": "critical"},
+            {"pattern": r"\[(?P<ip>" + IP_RE + r")\].*unsupported frontend protocol", "severity": "medium"},
+            {"pattern": r"\[(?P<ip>" + IP_RE + r")\].*no PostgreSQL user name specified", "severity": "medium"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*Authentication failed", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*not authorized", "severity": "medium"},
         ],
         "log_guesses": [
             "/var/log/mysql/error.log",
@@ -114,10 +123,10 @@ SERVICE_SIGNATURES = {
     },
     "mail": {
         "patterns": [
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*authentication failed", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*SASL LOGIN authentication failed", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*imap-login:.*Authentication failure", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*pop3-login:.*Authentication failure", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*authentication failed", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*SASL LOGIN authentication failed", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*imap-login:.*Authentication failure", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*pop3-login:.*Authentication failure", "severity": "high"},
         ],
         "log_guesses": [
             "/var/log/mail.log",
@@ -129,10 +138,10 @@ SERVICE_SIGNATURES = {
     },
     "vpn": {
         "patterns": [
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*TLS Error:.*authentication failed", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*VERIFY ERROR", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*authentication failed for peer", "severity": "high"},
-            {"pattern": r"(?P<ip>\d+\.\d+\.\d+\.\d+).*Invalid user.*from.*port", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*TLS Error:.*authentication failed", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*VERIFY ERROR", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*authentication failed for peer", "severity": "high"},
+            {"pattern": r"(?P<ip>" + IP_RE + r").*Invalid user.*from.*port", "severity": "high"},
         ],
         "log_guesses": [
             "/var/log/openvpn.log",

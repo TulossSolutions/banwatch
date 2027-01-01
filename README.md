@@ -117,7 +117,9 @@ Environment variables let you customize the install without editing the script:
 | `BIN_DIR` | `$PREFIX/bin` | Where the `banwatch` launcher is written |
 | `LIB_ROOT` | `$PREFIX/lib/banwatch` | Where `banwatch_core/` is installed |
 | `BANWATCH_REPO` | `https://github.com/TulossSolutions/banwatch` | Repository to download when not run from a checkout |
-| `BANWATCH_REF` | `main` | Branch/ref downloaded by the install script |
+| `BANWATCH_VERSION` | _(unset)_ | Optional release version (e.g. `0.8.0`) to download tag `v0.8.0` |
+| `BANWATCH_REF` | `main` | Branch/ref downloaded by the install script when `BANWATCH_VERSION` is unset |
+| `BANWATCH_SHA256` | _(unset)_ | Optional expected SHA256 checksum for the downloaded archive |
 | `RUN_SETUP` | `0` | Set `1` to run `banwatch setup` after installing |
 | `INSTALL_SYSTEMD` | `0` | Set `1` to write the systemd unit after installing |
 | `START_SERVICE` | `0` | Set `1` with `INSTALL_SYSTEMD=1` to enable and start the service |
@@ -205,7 +207,9 @@ banwatch --version
 | `sudo banwatch systemd` | Write the systemd unit file (then `systemctl enable --now banwatch`) |
 | `sudo banwatch enable [--dry-run]` | Start the background daemon manually (optionally detect-only) |
 | `sudo banwatch disable` | Stop the daemon |
-| `sudo banwatch status` | Show stats, ban list, and service breakdown |
+| `sudo banwatch reload` | Hot-reload `config.json` and `rules.json` via `SIGHUP` |
+| `sudo banwatch status [--active] [--all] [--json]` | Show stats, ban list, and service breakdown |
+| `sudo banwatch ban <IP> [--service S] [--duration SEC] [--reason R]` | Manually quarantine an IPv4/IPv6 address |
 | `sudo banwatch release <IP>` | Free an IP from quarantine |
 | `sudo banwatch report [--format html\|json\|csv]` | Generate a report (default: html) |
 | `sudo banwatch scan` | Scan existing log files from the start for past attacks |
@@ -347,21 +351,28 @@ sudo systemctl restart banwatch   # apply changes (or: banwatch disable && banwa
 | Key | Description | Valid Values |
 |-----|-------------|--------------|
 | `services` | Which services to watch | `["ssh"]`, `["ssh", "web"]`, `["all"]` |
-| `log_paths` | Override auto-detected log paths per service (multiple files watched) | `{"web": ["/var/log/nginx/access.log", "/var/log/nginx/error.log"]}` |
-| `allowlist` | IPs or CIDR ranges never quarantined | `["127.0.0.1", "192.168.1.0/24"]` |
-| `firewall` | Backend for blocking IPs | `"iptables"`, `"ufw"`, `"nftables"`, `"none"` |
+| `log_paths` | Override auto-detected log paths per service (multiple files or `journald:<unit>` entries) | `{"ssh": ["journald:ssh.service"], "web": ["/var/log/nginx/access.log"]}` |
+| `allowlist` | IPv4/IPv6 addresses or CIDR ranges never quarantined | `["127.0.0.1", "192.168.1.0/24", "2001:db8::/32"]` |
+| `firewall` | Backend for blocking IPs | `"iptables"`, `"ufw"`, `"nftables"`, `"cloudflare"`, `"none"` |
 | `threshold` | Score threshold for quarantine (see Rules & Severity) | Any integer (default: `5`) |
 | `window` | Time window for counting attempts (seconds) | Any integer (default: `300`) |
 | `email` | One bare recipient address, without a display name (optional, `null` to disable) | `"you@domain.com"` or `null` |
 | `report_frequency` | How often to email reports | `"daily"`, `"weekly"`, `"monthly"` |
 | `dry_run` | Detect and report only, never block | `true` or `false` (default `false`) |
 | `block_private` | Allow quarantining private/loopback/link-local/CGNAT (`100.64.0.0/10`) IPs | `true` or `false` (default `false`) |
-| `allow_known_bots` | Skip known legitimate crawler user-agents on `web` logs only (not rDNS-verified) | `true` or `false` (default `true`) |
+| `block_forward` | Also block traffic in Docker `DOCKER-USER` / `nftables` `forward` hook | `true` or `false` (default `false`) |
+| `allow_known_bots` | Skip known legitimate crawler user-agents on `web` logs | `true` or `false` (default `true`) |
+| `verify_bots_rdns` | Require forward-confirmed reverse DNS for `allow_known_bots` | `true` or `false` (default `true`) |
 | `ban_duration` | Seconds a quarantine lasts before auto-release | `86400` (24h default), `0` (permanent), or e.g. `3600` |
 | `ban_escalation` | Duration multiplier per repeat offense (see Ban List) | number ≥ `1` (default `2`) |
 | `attack_retention_days` | Days to retain rows in the `attacks` table (`0` = keep forever) | integer ≥ `0` (default `90`) |
+| `notify_on_ban` | Send real-time webhook alerts on new quarantines | `true` or `false` (default `false`) |
+| `ban_alert_cooldown` | Minimum seconds between real-time ban alerts | integer ≥ `0` (default `60`) |
+| `service_overrides` | Per-service overrides for `threshold`, `window`, `ban_duration`, `ban_escalation` | `{"ssh": {"threshold": 3}}` |
+| `cloudflare` | Cloudflare API config (required when `firewall: "cloudflare"`) | `{"api_token": "...", "zone_id": "...", "mode": "block"}` |
+| `prometheus_metrics_path` | Optional path to write Prometheus textfile metrics (`.prom`) | `"/var/lib/node_exporter/textfile_collector/banwatch.prom"` or `null` |
 | `rules_file` | Custom rules JSON merged over built-ins | path string |
-| `webhooks` | Report digest destinations | list of `{"type", "url"}` |
+| `webhooks` | Report digest and real-time ban alert destinations | list of `{"type", "url"}` |
 
 **Tip:** If your logs live in non-standard locations, just edit `log_paths` after setup. Each service can watch multiple files — pass a list to watch them all. If you add a new service later, add it to `services` and add its `log_paths` entry.
 

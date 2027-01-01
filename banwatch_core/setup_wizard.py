@@ -1,6 +1,6 @@
 import subprocess
 
-from .config import detect_log_files, load_config, save_config
+from .config import detect_journald_unit, detect_log_files, load_config, save_config
 from .signatures import SERVICE_SIGNATURES
 from .ui import ask, ask_yesno, print_banner
 from .utils import ensure_dirs, sudo_check
@@ -83,7 +83,12 @@ def run_setup():
             for path in log_paths:
                 print(f"   {svc:<10} -> {path}")
         else:
-            print(f"   {svc:<10} -> log not found (set log_paths in /etc/banwatch/config.json)")
+            unit = detect_journald_unit(sig.get("journald_units", []))
+            if unit:
+                cfg["log_paths"][svc] = [unit]
+                print(f"   {svc:<10} -> {unit}")
+            else:
+                print(f"   {svc:<10} -> log not found (set log_paths in /etc/banwatch/config.json)")
 
     q_header(2, "Which firewall should BanWatch use to quarantine attackers?")
     has_nft = subprocess.run(["which", "nft"], capture_output=True).returncode == 0
@@ -104,6 +109,15 @@ def run_setup():
     else:
         default_fw = "nftables" if has_nft else ("ufw" if has_ufw else "iptables")
         cfg["firewall"] = ask("Firewall backend", fw_options, default_fw)
+
+    has_docker = subprocess.run(["which", "docker"], capture_output=True).returncode == 0
+    has_docker_chain = (
+        has_iptables
+        and subprocess.run(["iptables", "-L", "DOCKER-USER", "-n"], capture_output=True).returncode == 0
+    )
+    if (has_docker or has_docker_chain) and cfg["firewall"] in {"iptables", "nftables"}:
+        print("   Docker detected: container ports traverse the FORWARD/DOCKER-USER chain.")
+        cfg["block_forward"] = ask_yesno("Also block quarantined IPs on Docker forwarded traffic?", True)
 
     q_header(3, "Attack threshold")
     print("   Rule weights: low=1, medium=2, high=3, critical=4.")

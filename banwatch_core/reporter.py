@@ -32,7 +32,12 @@ class Reporter:
         data['hostname'] = self.cfg.get('report_hostname') or socket.gethostname()
         data['frequency'] = self.frequency
         data['health'] = read_health(self.cfg)
-        data['firewall'] = Firewall(self.cfg.get('firewall', 'none'), self.cfg.get('dry_run', False)).audit(data['active_ips'])
+        data['firewall'] = Firewall(
+            self.cfg.get('firewall', 'none'),
+            self.cfg.get('dry_run', False),
+            block_forward=self.cfg.get('block_forward', False),
+            cloudflare=self.cfg.get('cloudflare'),
+        ).audit(data['active_ips'])
         data['mode'] = 'Detection only' if self.cfg.get('dry_run') or self.cfg.get('firewall') == 'none' else 'Blocking enabled'
         data['configured_services'] = self.cfg['services']
         data['baseline_kind'] = 'HTML report, mail accepted' if self.cfg.get('email') else 'saved HTML report'
